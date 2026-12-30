@@ -2,6 +2,12 @@
 
 本文件记录 OneBox 的正式版本变更。
 
+## [1.0.16.1] - 2026-12-30 (PatrickStarM fork)
+
+- Fork wiring release based on upstream v1.0.16. Self-reference download URLs now point to PatrickStarM/onebox.
+- Exit-country lookup via ipwho.is is disabled by default so nodes do not report their IP to a third party. Reality SNI selection falls back to all regions, or pass --sni/--sni-region explicitly.
+- sing-box kernel is pinned to 1.14.12 (PINNED_SING_BOX_VERSION). Default install and update use the pinned version; explicit --version latest still works. The KNS adapter update-kernel action accepts the pinned version in addition to latest.
+
 ## [1.0.16] - 2026-12-23
 
 - Extend the KNS adapter to schema 1 adapter `1.9.0` with a dedicated `tsubasa-tun` runtime and id `onebox-tsubasa`, including deployment, discovery, takeover, reconfigure/reinstall, enable/disable, status preview, uninstall and rollback.
