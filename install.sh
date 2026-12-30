@@ -25,7 +25,7 @@ if [ "$bootstrap_needs_bash" = 1 ]; then
         done
         bootstrap_temp=1
         trap 'rm -f "$bootstrap_script"' 0
-        bootstrap_url='https://raw.githubusercontent.com/liuarui/onebox/main/install.sh'
+        bootstrap_url='https://raw.githubusercontent.com/PatrickStarM/onebox/main/install.sh'
         bootstrap_wget() {
             set -- -T 15 -q -O "$bootstrap_script" "$bootstrap_url"
             # BusyBox wget has no retry option and does not use GNU's retry loop.
@@ -117,7 +117,9 @@ KNS_STATE_DIR="$CONFIG_DIR/kns"
 KNS_INSTANCES_DIR="$KNS_STATE_DIR/instances"
 KNS_CERTS_DIR="$KNS_STATE_DIR/certs"
 KNS_REQUEST_DIR="/run/onebox/kns/requests"
-ONEBOX_SCRIPT_VERSION="1.0.16"
+ONEBOX_SCRIPT_VERSION="1.0.16.1"
+# PatrickStarM fork: sing-box kernel is pinned; bump deliberately after review.
+PINNED_SING_BOX_VERSION="1.14.12"
 KNS_ADAPTER_VERSION="1.9.0"
 DEFAULT_SELF_SNI="www.python.org"
 MENU_RECOVERY_FAILED=76
@@ -648,7 +650,7 @@ copy_or_fetch_script() {
     if [ -n "$installer" ] && [[ "$installer" != /dev/* ]] && [ -f "$installer" ]; then
         cp -- "$installer" "$target"
     else
-        fetch_url "https://raw.githubusercontent.com/liuarui/onebox/main/install.sh" "$target"
+        fetch_url "https://raw.githubusercontent.com/PatrickStarM/onebox/main/install.sh" "$target"
     fi
 }
 valid_script_file() {
@@ -1545,7 +1547,7 @@ init_base() {
     if ! kernel_ok; then
         echo -e "${CYAN}[信息] ==> 正在获取最新版 sing-box 内核信息...${PLAIN}"
         local VERSION
-        VERSION="${CLI_VERSION:-latest}"
+        VERSION="${CLI_VERSION:-$PINNED_SING_BOX_VERSION}"
         [ "$VERSION" != latest ] || VERSION=$(get_latest_version)
 
         if [ -z "$VERSION" ]; then
@@ -1931,6 +1933,10 @@ reality_sni_region_from_country() {
 }
 
 detect_reality_sni_region() {
+    # PatrickStarM fork: exit-country lookup via ipwho.is is disabled by
+    # default so nodes do not report their IP to a third party. Callers
+    # fall back to scanning all regions, or pass --sni/--sni-region.
+    return 1
     local response country_code
     command -v jq >/dev/null 2>&1 || return 1
     response=$(curl -q --noproxy '*' -fsS --connect-timeout 2 --max-time 3 \
@@ -5325,7 +5331,7 @@ update_manage() {
         local up_idx
         ask "请选择 [0-3]: " up_idx
         case "$up_idx" in
-            1) menu_action update-kernel latest; pause ;;
+            1) menu_action update-kernel pinned; pause ;;
             2) if menu_action update-script; then exit 0; fi; pause ;;
             3) menu_action update-kernel force; pause ;;
             0) return ;;
@@ -5339,7 +5345,11 @@ menu_update_kernel() {
     if [ -f "$CONFIG_FILE" ]; then require_config readonly || return 1; fi
     ensure_deps jq curl wget tar gzip sha256sum ss || return 1
     echo -e "${CYAN}[信息] 正在检查更新，请稍候...${PLAIN}"
-    version=$(get_latest_version)
+    if [ "$mode" = pinned ]; then
+        version="$PINNED_SING_BOX_VERSION"
+    else
+        version=$(get_latest_version)
+    fi
     if [ "$mode" = force ]; then
         if [ -z "$version" ]; then
             ask '获取最新版本失败，请手动输入要安装的版本号 (如 1.10.1): ' version
@@ -6763,7 +6773,7 @@ parse_cli() {
     CLI_CERT=self CLI_METHOD=aes-128-gcm CLI_SNI="" CLI_DOMAIN=""
     CLI_SNI_REGION=all CLI_SNI_REGION_EXPLICIT=0 CLI_SNI_CATEGORIES=all CLI_SNI_HOSTS=""
     CLI_SNI_JOBS=8 CLI_SNI_SAMPLES=3 CLI_SNI_TIMEOUT=5
-    CLI_VERSION=latest CLI_VALIDATION=dns CLI_HTTP01_READY=0 CLI_ADDRESS=""
+    CLI_VERSION="$PINNED_SING_BOX_VERSION" CLI_VALIDATION=dns CLI_HTTP01_READY=0 CLI_ADDRESS=""
     CLI_FIREWALL=y CLI_EDGE="" CLI_STRATEGY="" CLI_DNS_SERVER="" CLI_RESTORE_BBR=1
     CLI_LINES=80 CLI_LOG_SOURCE=service
     CLI_HOP_PORTS="" CLI_HOP_INTERVAL=30 CLI_LINK_FORMAT=uri
@@ -7655,11 +7665,15 @@ kns_update_script() {
 kns_update_kernel() {
     local requested version previous service_before service_after current
     requested=$(jq -r '.upgrade.version' "$KNS_REQUEST_FILE") || return 1
-    [ "$requested" = latest ] || { kns_emit_error invalid_request 'KNS 只接受经过确认的稳定版 latest 目标。'; return 1; }
+    { [ "$requested" = latest ] || [ "$requested" = "$PINNED_SING_BOX_VERSION" ]; } || { kns_emit_error invalid_request 'KNS 只接受钉版 sing-box 版本或 latest。'; return 1; }
     previous=$(kns_current_kernel_version) || { kns_emit_error kernel_version_unavailable '无法读取当前 sing-box 内核版本。'; return 1; }
     service_before=$(managed_service_state onebox 2>/dev/null) || { kns_emit_error service_state_unavailable '无法核实 OneBox 共享服务状态。'; return 1; }
     case "$service_before" in active) service_before=active ;; inactive|stopped) service_before=inactive ;; *) kns_emit_error service_state_unavailable 'OneBox 共享服务状态不明确，拒绝升级。'; return 1 ;; esac
-    version=$(get_latest_version) || version=''
+    if [ "$requested" = latest ]; then
+        version=$(get_latest_version) || version=''
+    else
+        version="$requested"
+    fi
     [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][A-Za-z0-9.-]+)?$ ]] || { kns_emit_error latest_version_unavailable '无法取得有效的 sing-box 稳定版版本号。'; return 1; }
     if [ "$version" != "$previous" ]; then
         KNS_REQUIRE_KERNEL_DIGEST=1 install_kernel "$version" preserve || { kns_emit_error kernel_upgrade_failed 'sing-box 升级失败；OneBox 更新器已尝试恢复旧内核与配置，请核查机器状态。'; return 1; }
@@ -7698,7 +7712,7 @@ kns_request_validate() {
       (if $action == "update-script" then
          .instance == null and (.upgrade | type == "object" and ((keys - ["scriptSha256"]) | length == 0) and (.scriptSha256 | type == "string" and test("^[0-9a-f]{64}$")))
        elif $action == "update-kernel" then
-         .instance == null and (.upgrade | type == "object" and ((keys - ["version"]) | length == 0) and .version == "latest")
+         .instance == null and (.upgrade | type == "object" and ((keys - ["version"]) | length == 0) and (.version == "latest" or .version == "1.14.12"))
        else
          (.upgrade? == null) and
          (.instance | type == "object" and ((keys - ["id","protocol","listenPort","listenAddress","transport","options","legacyTag"]) | length == 0)) and
